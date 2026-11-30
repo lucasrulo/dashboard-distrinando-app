@@ -572,6 +572,12 @@ def normalizar_obj(o):
         det = o["cyber"].get("detalle") or {}
         out["cyber"] = {"facturacion": int(o["cyber"].get("facturacion", 0) or 0),
                         "detalle": {c: {m: int(v or 0) for m, v in (det.get(c) or {}).items()} for c in CANALES}}
+    if isinstance(o.get("eventos"), dict):   # metas de otros eventos (Black Friday, etc.): {"clave": {"facturacion", "detalle"}}
+        out["eventos"] = {}
+        for k_, ev_ in o["eventos"].items():
+            det = (ev_ or {}).get("detalle") or {}
+            out["eventos"][k_] = {"facturacion": int((ev_ or {}).get("facturacion", 0) or 0),
+                                  "detalle": {c: {m: int(v or 0) for m, v in (det.get(c) or {}).items()} for c in CANALES}}
     if isinstance(o.get("gads_presupuesto"), dict):   # presupuesto mensual de Google Ads por marca: {"2026-11": {"Reebok": 3000000}}
         out["gads_presupuesto"] = {mes: {m: int(v or 0) for m, v in (d or {}).items()} for mes, d in o["gads_presupuesto"].items()}
     return out
@@ -833,7 +839,7 @@ VE_CYBER = VE_PV
 VER_GADS = {"lruiz", "maguirre", "mcaballero"}
 VE_GADS = _usr in VER_GADS
 if VE_CYBER:
-    _tabs.insert(0, ":material/local_fire_department: Cyber Monday")
+    _tabs.insert(0, ":material/local_fire_department: Eventos")
 if VE_GADS:
     _tabs.insert(_tabs.index(":material/campaign: Publicidad MeLi") + 1, ":material/ads_click: Google Ads")
 if VE_PV:
@@ -852,7 +858,7 @@ def _abrir(t):
 
 
 _T = dict(zip(_tabs, _t))
-tab_cyber = _T.get(":material/local_fire_department: Cyber Monday")
+tab_cyber = _T.get(":material/local_fire_department: Eventos")
 tab_res = _T[":material/space_dashboard: Resumen"]
 tab_metas = _T[":material/flag: Metas & Forecast"]
 tab_prod = _T[":material/local_mall: Productos"]
@@ -3744,40 +3750,66 @@ if tab_ops is not None:
 # ==============================================================================
 # TAB · CYBER MONDAY (en vivo)
 # ==============================================================================
-CYBER_INI_DEF = datetime(2026, 11, 2, 0, 0, tzinfo=ZONA_AR)
-CYBER_FIN_DEF = datetime(2026, 11, 9, 23, 59, 59, tzinfo=ZONA_AR)
+def _dtar(y, m, d, fin=False):
+    return datetime(y, m, d, 23, 59, 59, tzinfo=ZONA_AR) if fin else datetime(y, m, d, 0, 0, tzinfo=ZONA_AR)
 
 
-CYBER_PREV_INI = datetime(2025, 11, 3, 0, 0, tzinfo=ZONA_AR)
+# Eventos comerciales: fechas del evento y del mismo evento el año anterior (misma cantidad de días, mismo día de la semana)
+EVENTOS = {
+    "Black Friday 2026": {"ini": _dtar(2026, 11, 27), "fin": _dtar(2026, 11, 29, True),
+                          "prev_ini": _dtar(2025, 11, 28), "prev_fin": _dtar(2025, 11, 30, True), "prev_lbl": "Black Friday 2025", "clave": "black_friday_2026"},
+    "Cyber Monday 2026": {"ini": _dtar(2026, 11, 2), "fin": _dtar(2026, 11, 9, True),
+                          "prev_ini": _dtar(2025, 11, 3), "prev_fin": _dtar(2025, 11, 9, True), "prev_lbl": "Cyber Monday 2025", "clave": "cyber"},
+}
 
 
-@st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
-def cyber_prev_ref():
-    """Cyber Monday 2025 (3/11 al 9/11/2025) desde cyber_2025.csv (archivo liviano). Si todavía no existe, no hay comparativa."""
-    try:
-        c = leer_csv_repo("cyber_2025.csv")
-    except Exception:
-        c = pd.DataFrame()
-    if not c.empty:
+@st.cache_data(ttl=1800, max_entries=4, show_spinner=False)
+def evento_prev_ref(ini_prev, fin_prev):
+    """Ventas del mismo evento el año anterior. Usa el backfill de nov-dic 2025 (un registro por pedido);
+    si no cubre esas fechas, el archivo del Cyber 2025 (un registro por línea)."""
+    for archivo in ["ventas_20251101_20251231.csv", "cyber_2025.csv"]:
+        try:
+            c = leer_csv_repo(archivo)
+        except Exception:
+            c = pd.DataFrame()
+        if c.empty:
+            continue
         c = c[pd.to_numeric(c["es_reverso"], errors="coerce").fillna(0) == 0].copy()
         c["fecha"] = pd.to_datetime(c["fecha"], errors="coerce", format="mixed", utc=True).dt.tz_convert(ZONA_AR)
-        c = c.dropna(subset=["fecha"])
-        c["hora_ev"] = ((c["fecha"] - CYBER_PREV_INI).dt.total_seconds() // 3600).astype(int)
+        c = c[(c["fecha"] >= ini_prev) & (c["fecha"] <= fin_prev)]
+        if c.empty:
+            continue
+        if "cantidad" not in c.columns:
+            c["cantidad"] = c.get("unidades", 0)
+        c["hora_ev"] = ((c["fecha"] - ini_prev).dt.total_seconds() // 3600).astype(int)
         c["canal"] = c["canal"].astype(str)
         c["marca"] = c["marca"].astype(str)
-        return c, "Cyber Monday 2025", CYBER_PREV_INI.date()
-    return pd.DataFrame(), "", None
+        return c
+    return pd.DataFrame()
 
 
 if tab_cyber is not None:
     for _ in _abrir(tab_cyber):
-        ev_ini, ev_fin = CYBER_INI_DEF, CYBER_FIN_DEF
-        if ES_ADMIN:
-            with st.expander("⚙️ Fechas del evento", expanded=False):
-                fe = st.date_input("Inicio y fin del Cyber Monday", (CYBER_INI_DEF.date(), CYBER_FIN_DEF.date()), key="cy_fechas", format="DD/MM/YYYY")
-                if isinstance(fe, (list, tuple)) and len(fe) == 2:
-                    ev_ini = datetime.combine(fe[0], datetime.min.time(), tzinfo=ZONA_AR)
-                    ev_fin = datetime.combine(fe[1], datetime.max.time(), tzinfo=ZONA_AR)
+        # El evento por defecto es el que está en curso, o el último que empezó
+        _ord = sorted(EVENTOS, key=lambda k_: EVENTOS[k_]["ini"], reverse=True)
+        _def = next((k_ for k_ in _ord if EVENTOS[k_]["ini"] <= ahora), _ord[-1])
+        ev_nom = st.segmented_control("Evento", _ord + ["Otro período"], default=_def, key="ev_sel") or _def
+        if ev_nom == "Otro período":
+            fe = st.date_input("Desde / hasta", (hoy - timedelta(days=2), hoy), key="ev_fechas", format="DD/MM/YYYY")
+            if isinstance(fe, (list, tuple)) and len(fe) == 2:
+                d0_, d1_ = fe
+            else:
+                d0_ = d1_ = (fe[0] if isinstance(fe, (list, tuple)) and fe else hoy)
+            ev_ini = datetime.combine(d0_, datetime.min.time(), tzinfo=ZONA_AR)
+            ev_fin = datetime.combine(d1_, datetime.max.time(), tzinfo=ZONA_AR)
+            # año anterior: mismas fechas corridas 364 días (mismo día de la semana)
+            EV = {"ini": ev_ini, "fin": ev_fin, "prev_ini": ev_ini - timedelta(days=364), "prev_fin": ev_fin - timedelta(days=364),
+                  "prev_lbl": "mismo período 2025", "clave": f"otro_{d0_:%Y%m%d}_{d1_:%Y%m%d}"}
+            ev_titulo = f"{d0_:%d/%m} al {d1_:%d/%m/%Y}"
+        else:
+            EV = EVENTOS[ev_nom]
+            ev_ini, ev_fin = EV["ini"], EV["fin"]
+            ev_titulo = ev_nom
         dur_h = (ev_fin - ev_ini).total_seconds() / 3600
         en_curso = ev_ini <= ahora <= ev_fin
         trans_h = min(max((ahora - ev_ini).total_seconds() / 3600, 0), dur_h)
@@ -3788,9 +3820,14 @@ if tab_cyber is not None:
         PE_T["marca"] = PE_T["marca"].astype(str)
         # Día normal de referencia: promedio diario de los 28 días previos al evento
         ref_T = base_net[(base_net["fecha"] < ev_ini) & (base_net["fecha"] >= ev_ini - timedelta(days=28))]
+        for _k, _e in EVENTOS.items():   # los días de otros eventos no son "días normales"
+            ref_T = ref_T[~((ref_T["fecha"] >= _e["ini"]) & (ref_T["fecha"] <= _e["fin"]))]
+        _dias_ev = sum(max(0, (min(_e["fin"], ev_ini) - max(_e["ini"], ev_ini - timedelta(days=28))).total_seconds()) for _e in EVENTOS.values()) / 86400
+        DIAS_REF = max(28 - round(_dias_ev), 1)
         Pref_T = a_pedidos(ref_T)
         Pref_T["canal"] = Pref_T["canal"].astype(str)
-        prev_all, prev_lbl, prev_ini = cyber_prev_ref()
+        prev_all = evento_prev_ref(EV["prev_ini"], EV["prev_fin"])
+        prev_lbl = EV["prev_lbl"] if len(prev_all) else ""
         if len(prev_all):
             prev_all = prev_all[prev_all["marca"].isin(marcas_sel)]
 
@@ -3826,7 +3863,7 @@ if tab_cyber is not None:
         rb = estado_robot()
         ult = df_raw["fecha"].max() if len(df_raw) else None
         html(f"<div class='hero' style='padding:18px 26px;margin-bottom:14px'><div style='display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px'>"
-             f"<div><div class='hero-eyebrow'>Evento</div><div class='hero-title' style='font-size:34px'>Cyber Monday 2026</div>"
+             f"<div><div class='hero-eyebrow'>Evento</div><div class='hero-title' style='font-size:34px'>{ev_titulo}</div>"
              f"<div class='hero-sub'>{ev_ini:%d/%m %H:%M} → {ev_fin:%d/%m %H:%M} · {len(marcas_sel)} marcas · Tienda Online + MercadoLibre</div></div>"
              f"<div style='text-align:right'><div style='font-size:20px;font-weight:800;color:{col_e}'>{estado_txt}</div>"
              f"<div class='hero-sub'>Última venta registrada: {ult:%d/%m %H:%M} hs · se actualiza cada ~5 min</div></div></div></div>")
@@ -3837,7 +3874,7 @@ if tab_cyber is not None:
         for col, c_ in zip(cc_, CANALES):
             d_ = PE_T[PE_T["canal"] == c_]
             f_, n_, u_ = float(d_["total_pedido"].sum()), len(d_), float(d_["unidades"].sum())
-            dn_ = float(Pref_T.loc[Pref_T["canal"] == c_, "total_pedido"].sum()) / 28 if len(Pref_T) else 0
+            dn_ = float(Pref_T.loc[Pref_T["canal"] == c_, "total_pedido"].sum()) / DIAS_REF if len(Pref_T) else 0
             h1_ = d_[d_["fecha"] >= ahora - timedelta(hours=1)]
             rit_ = f_ / trans_h if trans_h > 0 else 0
             pr_ = rit_ * dur_h if en_curso and trans_h >= 1 else (f_ if ahora > ev_fin else 0)
@@ -3845,8 +3882,10 @@ if tab_cyber is not None:
             celdas = [("Facturación", fmt_compact(f_), f"{fmt_dec(f_ / tot_T * 100 if tot_T else 0, 0)}% del total"),
                       ("Pedidos", fmt_num(n_), f"ticket {fmt_compact(f_ / n_ if n_ else 0)}"),
                       ("Unidades", fmt_num(u_), f"{fmt_dec(u_ / n_ if n_ else 0, 2)} por pedido"),
-                      ("Última hora", fmt_compact(float(h1_["total_pedido"].sum())), f"{fmt_num(len(h1_))} pedidos"),
-                      ("Ritmo vs normal", (fmt_dec(x_, 1) + "x") if x_ else "—", "promedio 28 días previos"),
+                      (("Última hora", fmt_compact(float(h1_["total_pedido"].sum())), f"{fmt_num(len(h1_))} pedidos") if ahora <= ev_fin else
+                       ("Mejor hora", fmt_compact(float(d_.groupby(d_["fecha"].dt.floor("h"))["total_pedido"].sum().max())) if len(d_) else "—",
+                        (f"{d_.groupby(d_['fecha'].dt.floor('h'))['total_pedido'].sum().idxmax():%d/%m %H}:00 hs" if len(d_) else ""))),
+                      ("Ritmo vs normal", (fmt_dec(x_, 1) + "x") if x_ else "—", f"promedio de {DIAS_REF} días normales previos"),
                       ("Proyección", fmt_compact(pr_) if pr_ else "—", f"{fmt_compact(rit_)}/hora")]
             pv_ = prev_hasta([c_]) if c_ in prev_canales else None
             if pv_:
@@ -3867,7 +3906,7 @@ if tab_cyber is not None:
             Ev = Ev_T[Ev_T["canal"].astype(str) == canal_cy]
             PE = PE_T[PE_T["canal"] == canal_cy]
             Pref = Pref_T[Pref_T["canal"] == canal_cy]
-        dia_normal = float(Pref["total_pedido"].sum()) / 28 if len(Pref) else 0
+        dia_normal = float(Pref["total_pedido"].sum()) / DIAS_REF if len(Pref) else 0
         hora_normal = dia_normal / 24
 
         # ---------- KPIs ----------
@@ -3876,7 +3915,10 @@ if tab_cyber is not None:
         u1h = PE[PE["fecha"] >= ahora - timedelta(hours=1)]
         ritmo = fact / trans_h if trans_h > 0 else 0
         proy = ritmo * dur_h if en_curso and trans_h >= 1 else (fact if ahora > ev_fin else 0)
-        cy_obj = (objetivos.get("cyber", {}) or {}) if isinstance(objetivos, dict) else {}
+        if EV["clave"] == "cyber":
+            cy_obj = (objetivos.get("cyber", {}) or {}) if isinstance(objetivos, dict) else {}
+        else:
+            cy_obj = ((objetivos.get("eventos") or {}).get(EV["clave"]) or {}) if isinstance(objetivos, dict) else {}
         cy_det = cy_obj.get("detalle") or {}
         hay_det = any(v for c_ in CANALES for v in (cy_det.get(c_) or {}).values())
 
@@ -3895,7 +3937,12 @@ if tab_cyber is not None:
         k[1].markdown(kpi_card("Pedidos", fmt_num(ped), "", split_html(por_canal_vals(PE, "ords")), "#A78BFA"), unsafe_allow_html=True)
         k[2].markdown(kpi_card("Unidades", fmt_num(uni), "", f"<div class='split-legend' style='margin-top:10px'><span>{fmt_dec(uni / ped if ped else 0, 2)} por pedido</span></div>", "#34D399"), unsafe_allow_html=True)
         k[3].markdown(kpi_card("Ticket promedio", fmt_ars(tk), "", "", "#FBBF24"), unsafe_allow_html=True)
-        k[4].markdown(kpi_card("Última hora", fmt_compact(float(u1h["total_pedido"].sum())),
+        if ahora > ev_fin and len(PE):
+            _hh = PE.groupby(PE["fecha"].dt.floor("h"))["total_pedido"].sum()
+            k[4].markdown(kpi_card("Mejor hora", fmt_compact(float(_hh.max())), "",
+                                   f"<div class='split-legend' style='margin-top:10px'><span>{_hh.idxmax():%d/%m %H}:00 hs</span></div>", "#F472B6"), unsafe_allow_html=True)
+        else:
+            k[4].markdown(kpi_card("Última hora", fmt_compact(float(u1h["total_pedido"].sum())),
                                f"<span class='delta up'>{fmt_dec(u1h['total_pedido'].sum() / hora_normal, 1)}x una hora normal</span>" if hora_normal and len(u1h) else "",
                                f"<div class='split-legend' style='margin-top:10px'><span>{fmt_num(len(u1h))} pedidos</span></div>", "#F472B6"), unsafe_allow_html=True)
         k[5].markdown(kpi_card("Proyección al cierre", fmt_compact(proy) if proy else "—",
@@ -3917,12 +3964,19 @@ if tab_cyber is not None:
                     o2 = dict(objetivos) if isinstance(objetivos, dict) else {}
                     det_new = {c_: {r_["Marca"]: int(r_[c_] or 0) for _, r_ in ed_cy_out.iterrows()} for c_ in CANALES}
                     nv = tot_ed if tot_ed else int(meta_tot)
-                    o2["cyber"] = {"facturacion": nv, "detalle": det_new}
+                    if EV["clave"] == "cyber":
+                        o2["cyber"] = {"facturacion": nv, "detalle": det_new}
+                    else:
+                        o2["eventos"] = dict(o2.get("eventos") or {})
+                        o2["eventos"][EV["clave"]] = {"facturacion": nv, "detalle": det_new}
                     ok_, msg_ = guardar_objetivos(o2)
                     (st.success if ok_ else st.error)(msg_)
                     if ok_:
                         load_objetivos.clear()
                         st.rerun()
+        if not meta_cy:
+            st.caption("Sin objetivo cargado para este evento: se compara contra un día normal y contra el mismo evento del año anterior."
+                       + (" Podés cargar uno en '🎯 Metas de facturación del evento'." if ES_ADMIN else ""))
         if meta_cy:
             av = fact / meta_cy * 100
             esp = esp_pct
@@ -3979,7 +4033,7 @@ if tab_cyber is not None:
             st.caption("Avance en verde = va igual o mejor que el tiempo transcurrido · amarillo = hasta 20% por debajo · rojo = más atrasado.")
 
         # ---------- HORA A HORA ----------
-        seccion("Ritmo", "Venta hora a hora", f"Barras = cada hora del evento. Línea = acumulado. Punteada = {prev_lbl or 'evento anterior'} a la misma hora desde su inicio (lunes 00:00).")
+        seccion("Ritmo", "Venta hora a hora", f"Barras = cada hora del evento. Línea = acumulado. Punteada = {prev_lbl or 'evento anterior'} a la misma hora desde su inicio.")
         met_cy = st.segmented_control("Métrica", ["Facturación", "Pedidos", "Unidades"], default="Facturación", key="cy_met") or "Facturación"
         fmt_cy = fmt_compact if met_cy == "Facturación" else fmt_num
         if len(PE):
@@ -4023,12 +4077,12 @@ if tab_cyber is not None:
                             f"a la misma hora del evento: facturación {_var(cur_[0], pv_[0])} ({fmt_compact(cur_[0])} vs {fmt_compact(pv_[0])}) · "
                             f"pedidos {_var(cur_[1], pv_[1])} ({fmt_num(cur_[1])} vs {fmt_num(pv_[1])}) · "
                             f"unidades {_var(cur_[2], pv_[2])} ({fmt_num(cur_[2])} vs {fmt_num(pv_[2])})</div>", unsafe_allow_html=True)
-                if prev_lbl.startswith("Cyber"):
+                if prev_lbl:
                     st.caption("La facturación está en pesos corrientes (sin ajustar por inflación): para comparar volumen real mirá pedidos y unidades.")
 
         # ---------- MARCAS ----------
-        seccion("Marcas", "¿Cómo va cada marca?", "Facturación del evento por marca y canal, contra un día normal (promedio de los 28 días previos).")
-        ref_m = Pref.groupby(Pref["marca"].astype(str))["total_pedido"].sum() / 28 if len(Pref) else pd.Series(dtype=float)
+        seccion("Marcas", "¿Cómo va cada marca?", "Facturación del evento por marca y canal, contra un día normal (promedio de los días previos, sin otros eventos).")
+        ref_m = Pref.groupby(Pref["marca"].astype(str))["total_pedido"].sum() / DIAS_REF if len(Pref) else pd.Series(dtype=float)
         can_m = [c_ for c_ in (CANALES if canal_cy == "General" else [canal_cy]) if c_ in prev_canales]
         cols_m = st.columns(max(1, len(marcas_sel)))
         for col, m_ in zip(cols_m, marcas_sel):
@@ -4036,7 +4090,10 @@ if tab_cyber is not None:
             f_ = float(d_["total_pedido"].sum())
             x_ = f_ / (ref_m.get(m_, 0) * max(trans_h / 24, 1 / 24)) if ref_m.get(m_, 0) and trans_h > 0 else None
             pvm = prev_hasta(can_m, m_) if can_m else None
-            hs_txt = (f"<span>vs {prev_lbl.split(' (')[0]}: $ {_var(f_, pvm[0])} · u. {_var(float(d_['unidades'].sum()), pvm[2])}</span>" if pvm and pvm[0] else "")
+            _dc = d_[d_["canal"].isin(can_m)]   # se compara el mismo canal que hay en el año anterior
+            _lbl_c = "" if set(can_m) == set(CANALES) else f" ({' + '.join(CORTO.get(c_, c_) for c_ in can_m)})"
+            hs_txt = (f"<span>vs {prev_lbl.split(' (')[0]}{_lbl_c}: $ {_var(float(_dc['total_pedido'].sum()), pvm[0])} · "
+                      f"u. {_var(float(_dc['unidades'].sum()), pvm[2])}</span>" if pvm and pvm[0] else "")
             col.markdown(kpi_card(m_, fmt_compact(f_), (f"<span class='delta up'>{fmt_dec(x_, 1)}x ritmo normal</span>" if x_ else ""),
                                   split_html(por_canal_vals(d_, "total_pedido")) +
                                   f"<div class='split-legend' style='margin-top:6px'><span>{fmt_num(len(d_))} pedidos</span><span>{fmt_num(d_['unidades'].sum())} u.</span></div>"
