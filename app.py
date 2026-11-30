@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 # 1. CONFIGURACIÓN
 # ==============================================================================
 st.set_page_config(page_title="Distrinando | Centro de datos", page_icon="📊",
-                   layout="wide", initial_sidebar_state="expanded")
+                   layout="wide", initial_sidebar_state="auto")
 
 REPO_DATOS = "lucasrulo/dashboard-distrinando"
 WORKFLOW_ID = "actualizador.yml"
@@ -119,8 +119,9 @@ section[data-testid="stSidebar"] { background: rgba(6,10,19,.94); border-right: 
 .kpi::after { content:""; position:absolute; right:-40px; top:-40px; width:120px; height:120px; border-radius:50%;
   background: var(--kpi-accent, #22D3EE); opacity:.07; filter: blur(4px); }
 .kpi-label { font-size:11px; text-transform:uppercase; letter-spacing:1.4px; color:var(--muted); font-weight:700; }
-.kpi-value { font-family:'Space Grotesk', sans-serif; font-size:clamp(22px, 1.9vw, 30px); font-weight:700; color:#F8FAFC; margin:6px 0 8px; letter-spacing:-.5px; white-space:nowrap; }
-.kpi.sm .kpi-value { font-size:clamp(19px, 1.6vw, 24px); }
+.kpi-value { font-family:'Space Grotesk', sans-serif; font-size:clamp(20px, 1.8vw, 30px); font-weight:700; color:#F8FAFC; margin:6px 0 8px; letter-spacing:-.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.kpi.sm .kpi-value { font-size:clamp(18px, 1.5vw, 24px); }
+.kpi-label { white-space:normal; line-height:1.35; min-height:15px; }
 .delta { display:inline-block; font-size:11.5px; font-weight:700; padding:2px 9px; border-radius:999px; }
 .delta.up { color:#34D399; background:rgba(52,211,153,.13); }
 .delta.down { color:#F87171; background:rgba(248,113,113,.13); }
@@ -135,7 +136,7 @@ section[data-testid="stSidebar"] { background: rgba(6,10,19,.94); border-right: 
 .brand { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:16px 16px 14px; height:100%; position:relative; overflow:hidden; }
 .brand::before { content:""; position:absolute; left:0; right:0; top:0; height:3px; background: var(--b-accent); }
 .brand-name { font-family:'Space Grotesk', sans-serif; font-size:17px; font-weight:700; }
-.brand-big { font-family:'Space Grotesk', sans-serif; font-size:25px; font-weight:700; color:#F8FAFC; margin:4px 0 6px; }
+.brand-big { font-family:'Space Grotesk', sans-serif; font-size:clamp(20px, 1.7vw, 26px); font-weight:700; color:#F8FAFC; margin:4px 0 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .row { display:flex; justify-content:space-between; font-size:12.5px; color:var(--muted); margin:5px 0; }
 .row b { color:#E5E7EB; font-weight:600; }
 .sep { border-top:1px solid var(--border); margin:9px 0; }
@@ -209,7 +210,22 @@ details.grp[open] > summary { background:rgba(34,211,238,.07); }
 .stTabs [role="tab"][aria-selected="true"] { background:linear-gradient(135deg, rgba(34,211,238,.24), rgba(167,139,250,.24)) !important; color:#F8FAFC !important; box-shadow: inset 0 0 0 1px rgba(34,211,238,.35); }
 .stTabs [role="tab"][aria-selected="true"] p { color:#F8FAFC; }
 .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] { display:none; }
-.stTabs [role="tabpanel"] { padding-top: 6px; }
+.stTabs [role="tabpanel"] { padding-top: 14px; }
+/* Tarjetas de una misma fila con el mismo alto */
+[data-testid="stHorizontalBlock"] { align-items: stretch; }
+[data-testid="stColumn"]:has(.kpi, .brand),
+[data-testid="stColumn"]:has(.kpi, .brand) [data-testid="stVerticalBlock"],
+[data-testid="stColumn"] [data-testid="stElementContainer"]:has(.kpi, .brand),
+[data-testid="stColumn"] [data-testid="stMarkdown"]:has(.kpi, .brand),
+[data-testid="stColumn"] [data-testid="stMarkdownContainer"]:has(.kpi, .brand) { display:flex; flex-direction:column; flex:1 1 auto; }
+[data-testid="stColumn"] [data-testid="stMarkdown"]:has(.kpi, .brand) > div { flex:1 1 auto; display:flex; flex-direction:column; }
+[data-testid="stColumn"] .kpi, [data-testid="stColumn"] .brand { flex:1 1 auto; height:auto; }
+/* Selectores (pills / segmentados): si no entran, bajan de línea en vez de cortarse */
+[data-testid="stButtonGroup"] > div { flex-wrap: wrap !important; row-gap: 6px; }
+/* Tablas nativas y botones más prolijos */
+[data-testid="stDataFrame"] { border:1px solid var(--border); border-radius:14px; overflow:hidden; }
+div[data-testid="stCaptionContainer"], .stCaption { color:var(--muted) !important; }
+.stDownloadButton button, .stButton button { border-radius:10px; }
 
 /* TAGS DEL MULTISELECT */
 [data-testid="stMultiSelectTagsContainer"] [data-tag], span[data-baseweb="tag"] {
@@ -220,11 +236,35 @@ div[data-testid="stPlotlyChart"] { background:var(--card); border:1px solid var(
 div[data-testid="stExpander"] details { background:var(--card); border:1px solid var(--border); border-radius:16px; }
 .scope-head { display:flex; align-items:center; gap:8px; font-family:'Space Grotesk', sans-serif; font-weight:700; font-size:16px; color:#F8FAFC; margin:6px 0 8px; }
 
+@media (max-width: 1200px) {
+  .pgrid { grid-template-columns: repeat(3, minmax(0,1fr)); }
+}
 @media (max-width: 900px) {
   .pgrid { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .hero-title { font-size:28px; }
-  .kpi-value { font-size:24px; }
-  .block-container { padding-left:.8rem; padding-right:.8rem; }
+  .hero { padding:16px 18px; }
+  .hero-title { font-size:26px; }
+  .kpi-value, .kpi.sm .kpi-value { font-size:22px; }
+  .brand-big { font-size:22px; }
+  .block-container { padding-left:.8rem; padding-right:.8rem; padding-top:.6rem; }
+  .sec { margin: 22px 0 10px; }
+  .sec-title { font-size:20px; }
+  .stTabs [role="tab"] { height:36px; padding:0 10px; }
+  .stTabs [role="tab"] p { font-size:13px; }
+  [data-testid="stHorizontalBlock"] { flex-wrap: wrap; gap: .8rem; }
+  [data-testid="stColumn"] { min-width: calc(50% - .8rem) !important; }
+}
+@media (max-width: 560px) {
+  [data-testid="stColumn"] { min-width: 100% !important; }
+  /* En el celular, las tarjetas chicas van de a dos por fila (se ve más de un vistazo) */
+  [data-testid="stColumn"]:has(.kpi) { min-width: calc(50% - .4rem) !important; flex: 1 1 calc(50% - .4rem) !important; }
+  [data-testid="stHorizontalBlock"]:has(.kpi) { gap: .5rem; }
+  .kpi { padding:12px 12px 10px; border-radius:14px; margin-bottom:6px; }
+  .kpi-label { font-size:9.5px; letter-spacing:1px; }
+  .kpi-value, .kpi.sm .kpi-value { font-size:19px; margin:4px 0 6px; }
+  .delta { font-size:10.5px; padding:1px 7px; }
+  .delta-cap { display:none; }
+  .split-legend { font-size:10px; }
+  .hero-title { font-size:24px; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -235,15 +275,69 @@ pio.templates["distri"] = go.layout.Template(layout=dict(
     colorway=["#22D3EE", "#FFE600", "#A78BFA", "#34D399", "#F472B6", "#FBBF24", "#38BDF8", "#F87171"],
     xaxis=dict(gridcolor="rgba(148,163,184,.08)", zerolinecolor="rgba(148,163,184,.15)", linecolor="rgba(148,163,184,.15)"),
     yaxis=dict(gridcolor="rgba(148,163,184,.08)", zerolinecolor="rgba(148,163,184,.15)", linecolor="rgba(148,163,184,.15)"),
-    legend=dict(orientation="h", yanchor="top", y=-0.14, xanchor="center", x=0.5, bgcolor="rgba(0,0,0,0)", title_text=""),
+    legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, bgcolor="rgba(0,0,0,0)", title_text="", font=dict(size=11)),
     hoverlabel=dict(bgcolor="#0F172A", bordercolor="#334155", font=dict(color="#E5E7EB", family="Inter")),
-    title=dict(font=dict(family="Space Grotesk, sans-serif", size=15, color="#E5E7EB"), x=0.02, y=0.96),
-    margin=dict(l=12, r=12, t=52, b=12),
-))
+    title=dict(font=dict(family="Space Grotesk, sans-serif", size=15, color="#E5E7EB"), x=0.02, xanchor="left", y=0.985, yanchor="top"),
+    margin=dict(l=12, r=12, t=74, b=22),
+), data=dict(pie=[go.Pie(textposition="inside", insidetextorientation="horizontal", sort=False)]))
+
+
+def _sin_nulos(d):
+    """Para mostrar tablas: los textos vacíos se ven en blanco (no 'None')."""
+    d = d.copy()
+    for c_ in d.columns:
+        if d[c_].dtype == object:
+            d[c_] = d[c_].where(d[c_].notna() & (d[c_].astype(str) != "nan"), "")
+    return d
+
+
+def _es_fecha(vals):
+    try:
+        v = next((x for x in vals if x is not None and not (isinstance(x, float) and np.isnan(x))), None)
+    except TypeError:
+        return None
+    if v is None:
+        return None
+    if isinstance(v, (datetime, pd.Timestamp, np.datetime64)) or type(v).__name__ == "date":
+        return pd.to_datetime(pd.Series(list(vals)), errors="coerce").dropna()
+    return None
 
 
 def estilo(fig, h=360):
+    """Estilo común de los gráficos: tema oscuro, fechas en formato argentino (dd/mm) y leyenda que no pisa los ejes."""
     fig.update_layout(template="distri", height=h, legend_title_text="", uniformtext_minsize=9, uniformtext_mode="hide")
+    # Tortas con muchas categorías: leyenda a la derecha (si va arriba, en varias filas, pisa el título)
+    for tr in fig.data:
+        if tr.type == "pie" and tr.labels is not None and len(set(tr.labels)) > 4 and fig.layout.legend.orientation != "v":
+            fig.update_layout(legend=dict(orientation="v", x=1.02, xanchor="left", y=1, yanchor="top"))
+    # Una sola serie: la leyenda no aporta nada
+    if fig.layout.showlegend is None and len(fig.data) == 1 and fig.data[0].type != "pie":
+        fig.update_layout(showlegend=False)
+    # Margen superior según lo que haya arriba (título y/o leyenda): sin espacio muerto ni superposiciones
+    if fig.layout.margin.t is None:
+        tiene_tit = bool(fig.layout.title.text)
+        n_ley = sum(1 for tr in fig.data if tr.showlegend is not False and getattr(tr, "name", None))
+        tiene_ley = (fig.layout.showlegend is not False) and (n_ley > 1 or any(tr.type == "pie" for tr in fig.data)) and fig.layout.legend.orientation != "v"
+        fig.update_layout(margin=dict(t=(74 if tiene_ley else 48) if tiene_tit else (40 if tiene_ley else 20)))
+    for eje in ("x", "y"):
+        for tr in fig.data:
+            try:
+                vals = getattr(tr, eje)
+            except Exception:
+                vals = None
+            if vals is None or len(vals) == 0:
+                continue
+            f = _es_fecha(vals)
+            if f is None or f.empty:
+                continue
+            span = (f.max() - f.min()).days
+            mensual = f.dt.day.eq(1).all() and span > 60
+            con_hora = (f.dt.hour.ne(0) | f.dt.minute.ne(0)).any()
+            fmt_tk = "%m/%Y" if mensual else ("%d/%m %Hh" if con_hora and span <= 3 else "%d/%m")
+            fmt_hv = "%m/%Y" if mensual else ("%d/%m %H:%M" if con_hora else "%d/%m/%Y")
+            upd = dict(tickformat=fmt_tk, hoverformat=fmt_hv)
+            (fig.update_xaxes if eje == "x" else fig.update_yaxes)(**upd)
+            break
     return fig
 
 
@@ -255,8 +349,11 @@ def fmt_ars(v):
 
 
 def fmt_kpi(v):
-    """Montos de tarjetas: completos hasta 999 M; desde mil millones, en millones."""
-    return fmt_ars(v) if abs(v) < 1e9 else "$" + fmt_num(v / 1e6) + " M"
+    """Montos de tarjetas: completos hasta 10 M; después en millones (M = millones) para que se lean de un vistazo."""
+    a = abs(v)
+    if a < 1e7:
+        return fmt_ars(v)
+    return "$" + (fmt_dec(v / 1e6, 1) if a < 1e9 else fmt_num(v / 1e6)) + " M"
 
 
 def fmt_num(v):
@@ -271,7 +368,7 @@ def fmt_compact(v, moneda=True):
     p = "$" if moneda else ""
     a = abs(v)
     if a >= 1e9:
-        return p + fmt_dec(v / 1e9, 2) + " MM"
+        return p + fmt_num(v / 1e6) + " M"
     if a >= 1e6:
         return p + fmt_dec(v / 1e6, 1) + " M"
     if a >= 1e4:
@@ -1867,7 +1964,7 @@ for _ in _abrir(tab_ads):
         else:
             estado_c = {}
         marcas_ads_disp = [m for m in MARCAS_BASE if m in set(a_dia["marca"])] + sorted(set(a_dia["marca"]) - set(MARCAS_BASE))
-        f1, f2 = st.columns([1.6, 1])
+        f1, f2 = st.columns([1.2, 1.3])
         with f1:
             marcas_ads = st.pills("Marcas", marcas_ads_disp, selection_mode="multi", default=marcas_ads_disp, key="ads_marcas") or marcas_ads_disp
         with f2:
@@ -1875,7 +1972,7 @@ for _ in _abrir(tab_ads):
         camp_opts = [c_ for c_ in a_dia.loc[a_dia["marca"].isin(marcas_ads), "campaign_id"].unique()
                      if ver_est == "Todas" or (estado_c.get(c_, "active") == "active") == (ver_est == "Activas")]
         camp_opts = sorted(camp_opts, key=lambda x: str(nombres_c.get(x, x)))
-        f1, f2 = st.columns([1.6, 1])
+        f1, f2 = st.columns([1.2, 1.3])
         with f2:
             if modo30:
                 html("<div class='hero-sub' style='margin-top:30px'>Período fijo: últimos 30 días (sin detalle diario).</div>")
@@ -2204,7 +2301,7 @@ for _ in _abrir(tab_ads):
                 fpct = lambda v: f"{fmt_dec(v, 0)}%" if pd.notna(v) else "—"
                 filas += (f"<tr><td class='strong' style='text-align:left'><span class='dot' style='background:{PALETA_MARCAS.get(r['marca'], '#94A3B8')}'></span>{r['nombre']}<br><small style='color:var(--muted);font-weight:500;margin-left:14px'>{r['marca']}</small></td>"
                           f"<td style='text-align:left;white-space:normal;min-width:230px'><span class='pill {cls}'>{rec}</span></td>"
-                          f"<td><span class='pill {est_cls}'>{r.get('estado', '')}</span></td><td>{str(r.get('estrategia', '')).title()}</td>"
+                          f"<td><span class='pill {est_cls}'>{ {'active': 'Activa', 'paused': 'Pausada'}.get(str(r.get('estado', '')), str(r.get('estado', '')))}</span></td><td>{str(r.get('estrategia', '')).title()}</td>"
                           f"<td>{fmt_ars(pd.to_numeric(r.get('presupuesto'), errors='coerce')) if pd.notna(pd.to_numeric(r.get('presupuesto'), errors='coerce')) else '—'}</td>"
                           + (f"<td>{fmt_dec(100 / obj, 1) + 'x' if pd.notna(obj) and obj else '—'}</td>"
                              f"<td class='strong'>{fmt_dec(r['total_amount'] / r['cost'], 1) + 'x' if r['cost'] else '—'}</td><td>{fpct(acos_r)}</td>"
@@ -2800,7 +2897,7 @@ if tab_pv is not None:
                 niv, colr = REP_NIVEL.get(str(r_.get("nivel")), (str(r_.get("nivel")) or "Sin dato", "#64748B"))
                 vent = float(pd.to_numeric(r_.get("ventas_periodo"), errors="coerce") or 0)
                 det = ""
-                fila = {"Marca": r_["marca"], "Color": niv, "MercadoLíder": REP_LIDER.get(str(r_.get("mercadolider") or "").replace("nan", ""), str(r_.get("mercadolider"))),
+                fila = {"Marca": r_["marca"], "Color": niv, "MercadoLíder": REP_LIDER.get(str(r_.get("mercadolider") or "").replace("nan", ""), str(r_.get("mercadolider"))).replace("—", "No"),
                         "Ventas 60 días": int(vent)}
                 peor = 0
                 for var, txt in [("reclamos", "Reclamos"), ("cancelaciones", "Cancelaciones"), ("demoras", "Demoras")]:
@@ -2818,7 +2915,7 @@ if tab_pv is not None:
                     fila[f"Margen {txt.lower()} (MercadoLíder)"] = margen
                 filas_r.append(fila)
                 col.markdown(kpi_card(r_["marca"], f"<span style='color:{colr}'>● {niv}</span>",
-                                      f"<span class='delta flat'>{fila['MercadoLíder']} · {int(vent):,} ventas</span>".replace(",", "."),
+                                      f"<span class='delta flat'>{fila['MercadoLíder'] if fila['MercadoLíder'] != 'No' else 'Sin MercadoLíder'} · {int(vent):,} ventas</span>".replace(",", "."),
                                       det, colr, sm=True), unsafe_allow_html=True)
             st.write("")
             tr_ = pd.DataFrame(filas_r)
@@ -2935,7 +3032,7 @@ if tab_pv is not None:
                     st.caption(f"Ventas que MeLi cuenta como **despacho con demora**. **{n_s} son candidatas fuertes a reclamar**: se despacharon dentro del día "
                                "límite o con menos de 12 hs de atraso (suelen ser escaneos tardíos en la agencia o colectas que pasaron tarde). "
                                "Reclamar desde el detalle de la venta en MeLi adjuntando el comprobante de despacho con fecha y hora.")
-                    st.dataframe(t_dem, hide_index=True, width="stretch", height=480,
+                    st.dataframe(_sin_nulos(t_dem), hide_index=True, width="stretch", height=480,
                                  column_config={**_cfg_m, "Horas después del límite": st.column_config.NumberColumn(format="%.1f")})
                     st.download_button("⬇️ Excel de demoras", _excel({"Demoras": t_dem}), file_name=f"demoras_meli_{_nom}_{hoy:%Y%m%d}.xlsx", key="rep_xls_dem")
             with r2:
@@ -2944,21 +3041,21 @@ if tab_pv is not None:
                 else:
                     st.caption("Reclamos que MeLi informa que **afectan la reputación**. Los '🟡 Se puede resolver' todavía se pueden solucionar con el comprador "
                                "antes de la fecha para que dejen de contar. Si un reclamo fue por un problema de MeLi o del correo, pedir la revisión desde la venta.")
-                    st.dataframe(t_rec, hide_index=True, width="stretch", height=420, column_config=_cfg_m)
+                    st.dataframe(_sin_nulos(t_rec), hide_index=True, width="stretch", height=420, column_config=_cfg_m)
                     st.download_button("⬇️ Excel de reclamos", _excel({"Reclamos que afectan": t_rec}), file_name=f"reclamos_meli_{_nom}_{hoy:%Y%m%d}.xlsx", key="rep_xls_rec")
             with r4:
                 if t_can.empty:
                     st.caption("Sin cancelaciones nuestras en los últimos 60 días.")
                 else:
                     st.caption("Ventas que cancelamos nosotros (falta de stock, error de precio...). Cada una suma a la variable de cancelaciones.")
-                    st.dataframe(t_can, hide_index=True, width="stretch", height=420, column_config=_cfg_m)
+                    st.dataframe(_sin_nulos(t_can), hide_index=True, width="stretch", height=420, column_config=_cfg_m)
                     st.download_button("⬇️ Excel de cancelaciones", _excel({"Cancelaciones nuestras": t_can}), file_name=f"cancelaciones_meli_{_nom}_{hoy:%Y%m%d}.xlsx", key="rep_xls_can")
             with r1:
                 if t_urg.empty:
                     st.caption("No hay ventas con el límite de despacho vencido o por vencer.")
                 else:
                     st.caption("Ventas sin despachar con el límite **vencido o que vence hoy**. Si salen tarde, suman como demora. Ordenadas por urgencia.")
-                    st.dataframe(t_urg, hide_index=True, width="stretch", height=420, column_config=_cfg_link)
+                    st.dataframe(_sin_nulos(t_urg), hide_index=True, width="stretch", height=420, column_config=_cfg_link)
             rh = load_aux("meli_reputacion_hist.csv")
             if not rh.empty and rh["fecha"].nunique() >= 2:
                 rh = rh[rh["marca"].isin(marcas_sel)]
@@ -3502,7 +3599,7 @@ if tab_ops is not None:
                              category_orders={"envio_estado": ORDEN_ENVIO}, custom_data=["n", "envio_estado"],
                              title="Estado actual de los pedidos (% por canal)")
                 fig.update_traces(marker_line_width=0, hovertemplate="%{customdata[1]}<br>%{x:.1f}% · %{customdata[0]} pedidos<extra></extra>")
-                fig.update_layout(xaxis_title="% de pedidos", yaxis_title="", bargap=0.35, legend=dict(y=-0.25))
+                fig.update_layout(xaxis_title="% de pedidos", yaxis_title="", bargap=0.35, legend=dict(orientation="v", x=1.02, xanchor="left", y=1, yanchor="top"))
                 st.plotly_chart(estilo(fig, 380), width="stretch")
             with g2:
                 ini = max(d0, hoy - timedelta(days=44))
@@ -4266,7 +4363,7 @@ for _ in _abrir(tab_gads):
         _act = pd.to_datetime(g_dia["actualizado"].iloc[0], errors="coerce")
         g_max = g_dia["dia"].max()
 
-        f1, f2 = st.columns([1.4, 1])
+        f1, f2 = st.columns([1.1, 1.4])
         with f1:
             _md = [m for m in MARCAS_BASE if m in set(g_dia["marca"])]
             g_marcas = st.pills("Marcas", _md, selection_mode="multi", default=_md, key="gads_marcas") or _md
@@ -4425,7 +4522,7 @@ for _ in _abrir(tab_gads):
                 fig.add_scatter(y=tp_["Marca"], x=tp_["Presupuesto del mes"], mode="markers", name="Presupuesto",
                                 marker=dict(symbol="line-ns", size=26, line=dict(width=4, color="#FFE600")),
                                 hovertemplate="%{y}<br>Presupuesto $ %{x:,.0f}<extra></extra>")
-                fig.update_layout(barmode="stack", legend=dict(orientation="h", y=1.15), xaxis=dict(title=""), yaxis=dict(title=""))
+                fig.update_layout(barmode="stack", legend=dict(orientation="h", y=1.01), xaxis=dict(title=""), yaxis=dict(title=""))
                 st.plotly_chart(estilo(fig, 60 + 48 * len(tp_)), width="stretch")
             st.dataframe(tp_, hide_index=True, width="stretch",
                          column_config={c_: st.column_config.NumberColumn(format="$ %,.0f") for c_ in
@@ -4491,7 +4588,7 @@ for _ in _abrir(tab_gads):
                           "Directo / sin dato": "#64748B", "Otros": "#F472B6", "Otros buscadores": "#38BDF8", "Sin dato": "#334155"}
                 fig = px.pie(mix, names="origen", values="total_pedido", hole=0.6, color="origen", color_discrete_map=_col_o)
                 fig.update_traces(textinfo="percent", hovertemplate="%{label}<br>$ %{value:,.0f}<extra></extra>")
-                fig.update_layout(title=dict(text="¿De dónde viene la venta de la tienda?", x=0.02), legend=dict(orientation="h", y=-0.1))
+                fig.update_layout(title=dict(text="¿De dónde viene la venta de la tienda?", x=0.02), legend=dict(orientation="v", x=1.02, xanchor="left", y=1, yanchor="top"))
                 st.plotly_chart(estilo(fig, 340), width="stretch")
             with o2_:
                 fr = []
@@ -4522,7 +4619,7 @@ for _ in _abrir(tab_gads):
             fig.add_scatter(x=ev["dia"], y=ev["roas"], name="ROAS", yaxis="y2", mode="lines+markers", line=dict(color="#34D399", width=3),
                             hovertemplate="%{x|%d/%m}<br>ROAS %{y:.1f}x<extra></extra>")
             fig.update_layout(xaxis=dict(tickformat="%d/%m"), yaxis=dict(title="Inversión"), yaxis2=dict(title="ROAS", overlaying="y", side="right", showgrid=False, rangemode="tozero"),
-                              legend=dict(orientation="h", y=1.12), bargap=0.25)
+                              legend=dict(orientation="h", y=1.01), bargap=0.25)
             st.plotly_chart(estilo(fig, 340), width="stretch")
 
         # ---------- Por marca y por tipo ----------
@@ -4550,7 +4647,7 @@ for _ in _abrir(tab_gads):
                 fig = px.pie(pt, names="tipo_txt", values="inversion", hole=0.6, color="tipo_txt", color_discrete_map=GADS_COLOR_TIPO,
                              custom_data=["ROAS"])
                 fig.update_traces(textinfo="percent", hovertemplate="%{label}<br>Inversión $ %{value:,.0f}<br>ROAS %{customdata[0]}x<extra></extra>")
-                fig.update_layout(legend=dict(orientation="h", y=-0.1), title=dict(text="Inversión por tipo", x=0.02))
+                fig.update_layout(legend=dict(orientation="v", x=1.02, xanchor="left", y=1, yanchor="top"), title=dict(text="Inversión por tipo", x=0.02))
                 st.plotly_chart(estilo(fig, 320), width="stretch")
                 st.caption(" · ".join(f"{r.tipo_txt}: ROAS {fmt_dec(r.ROAS or 0, 1)}x" for r in pt.itertuples()))
 
