@@ -586,7 +586,10 @@ def load_data():
               "envio_estado", "transportista"]:
         df[c] = df[c].astype("category")
     # Columnas que el dashboard no usa: se descartan para ahorrar memoria
-    df = df.drop(columns=[c for c in ["ultima_actualizacion", "logistica", "estado_orden", "shipping_id", "tags", "fulfillment_status"] if c in df.columns])
+    # Logística de MeLi (Full / Drop-off / Flex / Colecta). En la Tienda queda "Tienda".
+    lg = df["logistica"] if "logistica" in df.columns else pd.Series("", index=df.index)
+    df["logistica"] = lg.fillna("").astype(str).where(df["canal"] == "MercadoLibre", "Tienda").replace("", "S/D").astype("category")
+    df = df.drop(columns=[c for c in ["ultima_actualizacion", "estado_orden", "shipping_id", "tags", "fulfillment_status"] if c in df.columns])
     return df
 
 
@@ -626,7 +629,7 @@ def load_aux(nombre):
 
 COLS_PED = ["canal", "marca", "id_pedido", "fecha", "dia", "total_pedido", "es_reverso", "unidades", "medio_grupo",
             "cuotas_grupo", "provincia", "estado", "fecha_despacho", "comision", "cliente", "envio_estado", "envio_detalle",
-            "fecha_entrega", "transportista", "nro_pedido"]
+            "fecha_entrega", "transportista", "nro_pedido", "logistica"]
 
 
 def a_pedidos(d):
@@ -639,7 +642,7 @@ def a_pedidos(d):
         cuotas_grupo=("cuotas_grupo", "first"), provincia=("provincia", "first"), estado=("estado", "first"),
         fecha_despacho=("fecha_despacho", "first"), comision=("comision_meli", "sum"), cliente=("cliente", "first"),
         envio_estado=("envio_estado", "first"), envio_detalle=("envio_detalle", "first"), fecha_entrega=("fecha_entrega", "first"),
-        transportista=("transportista", "first"), nro_pedido=("nro_pedido", "first"),
+        transportista=("transportista", "first"), nro_pedido=("nro_pedido", "first"), logistica=("logistica", "first"),
     ).reset_index()
 
 
@@ -862,6 +865,10 @@ with st.sidebar:
         d0, d1 = f_min, hoy
     d0 = max(d0, f_min)
 
+    LOG_MELI = st.segmented_control("Envíos de MercadoLibre", ["Todos", "Solo Full", "Sin Full"], default="Todos", key="log_meli",
+                                    help="Filtra las ventas de MercadoLibre por logística en todo el tablero (ventas, devoluciones, "
+                                         "operaciones...). Full = las despacha MercadoLibre desde su depósito. La Tienda no cambia.") or "Todos"
+
     st.divider()
     rol_txt = "Super admin" if ES_ADMIN else "Usuario"
     html(f"<div class='row' style='margin-bottom:6px'><span>👤 <b style='color:#F8FAFC'>{AUTH['nombre']}</b></span>"
@@ -899,7 +906,24 @@ with st.sidebar:
                 st.error(f"Error GitHub ({res.status_code})")
 
 # ---------------- BASES ----------------
-base_m = df_raw[df_raw["marca"].isin(marcas_sel)]
+base_m_all = df_raw[df_raw["marca"].isin(marcas_sel)]   # sin el filtro de Full (para comparar Full vs. resto)
+
+
+def filtro_full(d, col_canal="canal", col_log="logistica"):
+    """Aplica el filtro 'Envíos de MercadoLibre' (Todos / Solo Full / Sin Full). La Tienda no se toca."""
+    if LOG_MELI == "Todos" or d is None or len(d) == 0 or col_log not in d.columns:
+        return d
+    es_meli = d[col_canal].astype(str) == "MercadoLibre" if col_canal in d.columns else pd.Series(True, index=d.index)
+    es_full = d[col_log].astype(str) == "Full"
+    return d[~es_meli | (es_full if LOG_MELI == "Solo Full" else ~es_full)]
+
+
+base_m = filtro_full(base_m_all)
+_ml_raw = df_raw[df_raw["canal"] == "MercadoLibre"]
+LOGMAP = (pd.Series(_ml_raw["logistica"].astype(str).values, index=pd.to_numeric(_ml_raw["orden_meli"], errors="coerce").values)
+          if "orden_meli" in _ml_raw.columns else pd.Series(dtype=str))
+LOGMAP = LOGMAP[~LOGMAP.index.isna()]
+LOGMAP = LOGMAP[~LOGMAP.index.duplicated()]
 base_net = base_m[base_m["es_reverso"] == 0]
 en_rango = base_m[(base_m["dia"] >= d0) & (base_m["dia"] <= d1)]
 df_f = en_rango[en_rango["es_reverso"] == 0]
@@ -917,7 +941,9 @@ rango_txt = f"{d0:%d/%m}" if d0 == d1 else f"{d0:%d/%m} → {d1:%d/%m/%Y}"
 canales_con_datos = [c for c in CANALES if (df_raw["canal"] == c).any()]
 html("<div class='hero'><div><div class='hero-eyebrow'>Distrinando · E-commerce</div>"
      "<div class='hero-title'>Centro de datos</div>"
-     f"<div class='hero-sub'>Venta neta consolidada · <b>{' + '.join(canales_con_datos)}</b> · <b>{len(marcas_sel)}</b> marcas · <b>{rango_txt}</b></div></div>"
+     f"<div class='hero-sub'>Venta neta consolidada · <b>{' + '.join(canales_con_datos)}</b> · <b>{len(marcas_sel)}</b> marcas · <b>{rango_txt}</b>"
+     + (f" · <span class='chip' style='color:#FFE600;border-color:rgba(255,230,0,.4)'>MeLi: {LOG_MELI.lower()}</span>" if LOG_MELI != "Todos" else "")
+     + "</div></div>"
      f"<div class='live'><span class='live-dot'></span>EN VIVO · {ahora:%H:%M} hs</div></div>")
 
 if P.empty:
@@ -999,7 +1025,7 @@ for _ in _abrir(tab_res):
             _cp = _pub[_pub["marca"].isin(marcas_sel) & (_pub["estado"] == "active") & (_pub["catalogo_estado"].astype(str) == "competing")]
             alertas.append(("Catálogo perdiendo", len(_cp), "publicaciones que no ganan la compra", "Stock & Publicaciones", "#FFE600"))
         if ES_ADMIN and "envio_estado" in P.columns:
-            _pe = P[P["envio_estado"].astype(str).isin(ENV_PEND)]
+            _pe = P[P["envio_estado"].astype(str).isin(ENV_PEND) & (P["logistica"].astype(str) != "Full")]
             _dh = dias_habiles(_pe["fecha"], hoy) if len(_pe) else np.array([])
             _n = int(((_dh >= 3) & (_dh <= 20)).sum())
             alertas.append(("Despachos demorados", _n, "sin salir hace 3 a 20 días hábiles", "Operaciones", "#EF4444"))
@@ -1132,6 +1158,69 @@ for _ in _abrir(tab_res):
             fig.update_traces(marker_line_width=0, hovertemplate="%{y}: %{x:.1f}%<extra></extra>")
             fig.update_layout(showlegend=False, xaxis_title="", yaxis_title="", margin=dict(t=46))
             st.plotly_chart(estilo(fig, 214), width="stretch")
+
+    # ---------- MERCADOLIBRE: FULL vs. ENVÍO PROPIO ----------
+    _ml_all = base_m_all[(base_m_all["canal"] == "MercadoLibre") & (base_m_all["dia"] >= d0) & (base_m_all["dia"] <= d1)]
+    if len(_ml_all) and (_ml_all["logistica"].astype(str) == "Full").any():
+        seccion("MercadoLibre", "Full vs. envío propio",
+                f"Ventas de MeLi según quién despacha: Full = sale del depósito de MercadoLibre · envío propio = lo despachamos nosotros "
+                f"(Drop-off, Flex, Colecta). {rango_txt}.")
+        _pm = a_pedidos(_ml_all)
+        _pm["grupo"] = np.where(_pm["logistica"].astype(str) == "Full", "Full", "Envío propio")
+        _tot_ml = float(_pm.loc[_pm["es_reverso"] == 0, "total_pedido"].sum()) or 1.0
+        COL_LOG = {"Full": "#34D399", "Envío propio": "#FFE600"}
+        cols_f = st.columns(2)
+        filas_f = []
+        for col, g_ in zip(cols_f, ["Full", "Envío propio"]):
+            todos = _pm[_pm["grupo"] == g_]
+            net = todos[todos["es_reverso"] == 0]
+            r_ = resumen(net)
+            rev_pct = todos["es_reverso"].mean() * 100 if len(todos) else 0
+            ent = net[net["fecha_entrega"].notna()]
+            dias_ent = ((ent["fecha_entrega"] - ent["fecha"]).dt.total_seconds() / 86400).mean() if len(ent) else np.nan
+            com = float(net["comision"].sum()) / r_["fact"] * 100 if r_["fact"] else 0
+            upt = r_["un"] / r_["ords"] if r_["ords"] else 0
+            filas_f.append({"Logística": g_, "Facturación": r_["fact"], "% de MeLi": r_["fact"] / _tot_ml * 100, "Pedidos": r_["ords"],
+                            "Unidades": r_["un"], "Ticket": r_["tkt"], "Unid. por pedido": upt, "% revertidas": rev_pct,
+                            "Días hasta la entrega": dias_ent, "Comisión %": com})
+            celdas = [("Facturación", fmt_compact(r_["fact"]), f"{fmt_dec(r_['fact'] / _tot_ml * 100, 0)}% de MeLi"),
+                      ("Pedidos", fmt_num(r_["ords"]), f"ticket {fmt_compact(r_['tkt'])}"),
+                      ("Unidades", fmt_num(r_["un"]), f"{fmt_dec(upt, 2)} por pedido"),
+                      ("Revertidas", f"{fmt_dec(rev_pct, 1)}%", "canceladas o devueltas"),
+                      ("Entrega", (f"{fmt_dec(dias_ent, 1)} días" if pd.notna(dias_ent) else "—"), "promedio desde la compra"),
+                      ("Comisión", f"{fmt_dec(com, 1)}%", "sobre la venta")]
+            cuerpo = "".join(f"<div style='flex:1 1 30%;min-width:110px;padding:10px 12px;background:rgba(148,163,184,.06);border-radius:12px'>"
+                             f"<div style='font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:700'>{a}</div>"
+                             f"<div style='font-size:21px;font-weight:800;color:#F8FAFC;margin:2px 0'>{b}</div>"
+                             f"<div style='font-size:11.5px;color:var(--muted)'>{c}</div></div>" for a, b, c in celdas)
+            col.markdown(f"<div style='background:var(--card);border:1px solid var(--border);border-top:3px solid {COL_LOG[g_]};border-radius:18px;padding:14px 16px'>"
+                         f"<div style='font-size:15px;font-weight:800;color:{COL_LOG[g_]};margin-bottom:10px'>● {g_}</div>"
+                         f"<div style='display:flex;flex-wrap:wrap;gap:8px'>{cuerpo}</div></div>", unsafe_allow_html=True)
+        st.write("")
+        _net = _pm[_pm["es_reverso"] == 0].copy()
+        _net["marca"] = _net["marca"].astype(str)
+        _bm = _net.groupby(["marca", "grupo"])["total_pedido"].sum().unstack(fill_value=0)
+        for g_ in ["Full", "Envío propio"]:
+            if g_ not in _bm.columns:
+                _bm[g_] = 0.0
+        _bm["% Full"] = _bm["Full"] / (_bm["Full"] + _bm["Envío propio"]).where(lambda x: x > 0) * 100
+        _bm = _bm.reindex([m for m in MARCAS_BASE if m in _bm.index] + [m for m in _bm.index if m not in MARCAS_BASE])
+        b1, b2 = st.columns([1.3, 1])
+        with b1:
+            fig = go.Figure()
+            for g_ in ["Full", "Envío propio"]:
+                fig.add_bar(y=_bm.index, x=_bm[g_], name=g_, orientation="h", marker_color=COL_LOG[g_],
+                            hovertemplate="%{y} · " + g_ + "<br>$ %{x:,.0f}<extra></extra>")
+            fig.update_layout(barmode="stack", title="Facturación MeLi por marca y logística", xaxis_title="", yaxis_title="",
+                              yaxis=dict(autorange="reversed"), bargap=0.35)
+            st.plotly_chart(estilo(fig, 300), width="stretch")
+        with b2:
+            st.dataframe(pd.DataFrame({"Marca": _bm.index, "Full": _bm["Full"].values, "Envío propio": _bm["Envío propio"].values,
+                                       "% Full": _bm["% Full"].values}), hide_index=True, width="stretch",
+                         column_config={"Full": st.column_config.NumberColumn(format="$ %,.0f"),
+                                        "Envío propio": st.column_config.NumberColumn(format="$ %,.0f"),
+                                        "% Full": st.column_config.ProgressColumn(format="%.0f%%", min_value=0, max_value=100)})
+            st.caption("Para ver todo el tablero solo con Full (o sin Full), usá el filtro **Envíos de MercadoLibre** de la izquierda.")
 
     # ---------- MARCAS ----------
     seccion("Unidades de negocio", "Rendimiento por marca", "Venta neta del período y de hoy. Elegí General o un canal.")
@@ -3078,6 +3167,8 @@ if tab_pv is not None:
             R["dia"] = R["fecha"].dt.date
             R["monto"] = pd.to_numeric(R["monto"], errors="coerce") if "monto" in R.columns else np.nan
             R["orden_meli"] = pd.to_numeric(R["orden_meli"], errors="coerce")
+            R["logistica"] = R["orden_meli"].map(LOGMAP).fillna("S/D")
+            R = filtro_full(R)
             _mc = [_pv_motivo(n, d) for n, d in zip(R["motivo"], R["motivo_detalle"])]
             R["motivo_es"] = [m_[0] for m_ in _mc]
             R["categoria"] = [m_[1] for m_ in _mc]
@@ -3097,6 +3188,8 @@ if tab_pv is not None:
             C["monto"] = pd.to_numeric(C["monto"], errors="coerce").fillna(0)
             C["unidades"] = pd.to_numeric(C.get("unidades", 0), errors="coerce").fillna(0)
             C["orden_meli"] = pd.to_numeric(C["orden_meli"], errors="coerce")
+            C["logistica"] = C["orden_meli"].map(LOGMAP).fillna("S/D")
+            C = filtro_full(C)
             C["pago_estado"] = C["pago_estado"].fillna("").astype(str).str.lower()
             C["entregada"] = C["tags"].fillna("").astype(str).str.split(",").apply(lambda t: "delivered" in t)
             ult_cl = R.dropna(subset=["orden_meli"]).sort_values("fecha").drop_duplicates("orden_meli", keep="last")
@@ -3571,7 +3664,7 @@ if tab_ops is not None:
             # ---------- EMBUDO ----------
             seccion("Envíos", "Embudo de envíos", f"Pedidos netos recibidos en el período ({rango_txt}) y en qué estado está cada uno hoy.")
             rec = Po
-            pend = Po[Po["envio_estado"].isin(ENV_PEND)]
+            pend = Po[Po["envio_estado"].isin(ENV_PEND) & (Po["logistica"].astype(str) != "Full")]   # Full lo despacha MeLi
             desp = Po[Po["envio_estado"].isin(ENV_DESP)]
             curso = Po[Po["envio_estado"].isin(ENV_CURSO)]
             entr = Po[Po["envio_estado"] == "Entregado"]
@@ -3622,7 +3715,7 @@ if tab_ops is not None:
             seccion("Depósito", "Pendientes de despacho por antigüedad",
                     "Pedidos que todavía no salieron, según días hábiles desde la compra (excluye sábados y domingos).")
             # Filtros propios de esta sección (parten de todos los canales, no del selector de arriba)
-            pend_all = P[P["envio_estado"].astype(str).isin(ENV_PEND)].copy()
+            pend_all = P[P["envio_estado"].astype(str).isin(ENV_PEND) & (P["logistica"].astype(str) != "Full")].copy()   # Full lo despacha MeLi
             pend_all["canal"] = pend_all["canal"].astype(str)
             pend_all["marca"] = pend_all["marca"].astype(str)
             pc1, pc2 = st.columns([1, 1.6])
@@ -3635,7 +3728,7 @@ if tab_ops is not None:
             pend = pend[pend["marca"].isin(marcas_p)]
             _esp = por_canal(P[P["envio_estado"].astype(str) == "Esperando pago"], sel_p)
             _esp = _esp[_esp["marca"].astype(str).isin(marcas_p)]
-            st.caption(f"No se cuentan: pedidos Reversso, con pago vencido/anulado y cancelados. "
+            st.caption(f"No se cuentan: pedidos Reversso, con pago vencido/anulado, cancelados y ventas **Full** (las despacha MercadoLibre). "
                        f"{fmt_num(len(_esp))} pedido(s) de Tienda esperando acreditación del pago tampoco suman (todavía no se pueden despachar).")
             if pend.empty:
                 st.success("No hay pedidos pendientes de despacho para este filtro. 🎉")
