@@ -464,6 +464,136 @@ def leer_csv_repo(nombre):
     return out
 
 
+
+# ==============================================================================
+# 4b. MODO PRUEBA (usuario con rol "demo"): mismos tableros, números ficticios
+#     - Cada marca tiene un factor de dinero y una tasa de muestreo de pedidos distintos (y secretos),
+#       así que ni la facturación, ni los pedidos, ni la participación de cada marca son los reales.
+#     - Los porcentajes (conversión, ACOS, % de devoluciones...) quedan con la forma real, para que se vea creíble.
+#     - Nada se guarda ni se dispara desde el modo prueba.
+# ==============================================================================
+DEMO_FACTOR = {"Reebok": 0.41, "Columbia": 1.73, "Crocs": 0.62, "Kappa": 2.10, "Piccadilly": 1.35}   # multiplica el dinero
+DEMO_TASA = {"Reebok": 0.55, "Columbia": 0.48, "Crocs": 0.42, "Kappa": 0.60, "Piccadilly": 0.50}     # % de pedidos que quedan
+DEMO_FACTOR_DEF, DEMO_TASA_DEF = 1.0, 0.5
+
+# Archivos con una fila por pedido / reclamo / cliente → se muestrea por esa clave (igual en todos los archivos)
+DEMO_CLAVE_FILA = {"ventas": None, "ventas_20251101_20251231.csv": "id_pedido", "cyber_2025.csv": "id_pedido",
+                   "shopify_origen.csv": "id_pedido", "meli_cancelaciones.csv": "orden_meli", "meli_reclamos.csv": "orden_meli",
+                   "meli_demoras.csv": "orden_meli", "meli_reclamos_reputacion.csv": "orden_meli", "clientes_resumen.csv": "cliente"}
+# Archivos de catálogo (una fila por producto): precio × factor, stock y métricas × tasa, sin borrar filas
+DEMO_CATALOGO = {"catalogo_stock.csv", "meli_publicaciones.csv", "meli_ads_items.csv", "gads_productos.csv"}
+
+_DEMO_NO_TOCAR = ("tasa", "share", "acos", "roas", "ctr", "cvr", "sov", "pct", "porc", "nivel", "hora", "mes_n", "dias",
+                  "cuenta", "variaciones", "n_marcas")   # porcentajes, ids y atributos: quedan como están
+_DEMO_PRECIO = ("precio", "cpc")                                                     # valor unitario → × factor
+_DEMO_DINERO = ("total_pedido", "subtotal", "comision", "total_orden", "monto", "gasto", "inversion", "cost",
+                "amount", "valor", "presupuesto")                                    # dinero total
+_DEMO_CONTEO = ("clicks", "clics", "prints", "impresiones", "conversiones", "conv_principal", "todas_conv", "quantity",
+                "unidades", "stock", "visitas", "vendidos", "compras", "clientes", "ventas_periodo", "historico", "_cant")
+
+
+def _demo_tipo(col):
+    c = col.lower()
+    if any(k in c for k in _DEMO_PRECIO):
+        return "precio"
+    if (any(k in c for k in _DEMO_NO_TOCAR) or c == "version" or c.startswith(("is_", "id_"))
+            or c.endswith(("_id", "_ids"))):
+        return None
+    if any(k in c for k in _DEMO_DINERO):
+        return "dinero"
+    if any(k in c for k in _DEMO_CONTEO):
+        return "conteo"
+    return None
+
+
+def _demo_clave(s):
+    """Normaliza ids (enteros que a veces vienen como float) para que el muestreo coincida entre archivos."""
+    if pd.api.types.is_numeric_dtype(s):
+        return pd.to_numeric(s, errors="coerce").round().astype("Int64").astype(str)
+    t = s.astype(str).str.strip().str.replace(r"\.0$", "", regex=True)   # "2000012345.0" → "2000012345"
+    return t
+
+
+def _demo_azar(s):
+    """Número 0–1 estable para cada id (el mismo id siempre cae igual)."""
+    return pd.Series(pd.util.hash_pandas_object(_demo_clave(s) + "|prueba", index=False).values % 10_000 / 10_000,
+                     index=s.index)
+
+
+def demo_df(d, nombre):
+    """Devuelve una copia del DataFrame con números ficticios."""
+    if d is None or len(d) == 0:
+        return d
+    d = d.copy()
+    col_m = "marca" if "marca" in d.columns else ("marcas" if "marcas" in d.columns else None)
+    marca = (d[col_m].astype(str).str.split(",").str[0].str.strip() if col_m else pd.Series("", index=d.index))
+    fac = marca.map(DEMO_FACTOR).fillna(DEMO_FACTOR_DEF).astype(float)
+    tasa = marca.map(DEMO_TASA).fillna(DEMO_TASA_DEF).astype(float)
+
+    por_fila = nombre in DEMO_CLAVE_FILA
+    if por_fila:
+        clave = DEMO_CLAVE_FILA[nombre]
+        if nombre == "ventas":   # base de ventas: en MeLi se usa la orden (así coincide con reclamos/cancelaciones)
+            k = d["id_pedido"].astype(str)
+            if "orden_meli" in d.columns:
+                om = _demo_clave(d["orden_meli"])
+                k = om.where((d["canal"].astype(str) == "MercadoLibre") & (om != "<NA>"), _demo_clave(d["id_pedido"]))
+            azar = _demo_azar(k)
+        elif clave in d.columns:
+            azar = _demo_azar(d[clave])
+        else:
+            azar = pd.Series(0.0, index=d.index)
+        keep = (azar < tasa).values
+        d, fac, tasa = d[keep], fac[keep], tasa[keep]
+
+    for c in d.columns:
+        t = _demo_tipo(c)
+        if t is None or c == col_m:
+            continue
+        v = pd.to_numeric(d[c], errors="coerce")
+        if v.notna().sum() == 0:
+            continue
+        es_int = pd.api.types.is_integer_dtype(d[c])
+        if t == "precio":
+            n = v * fac
+        elif t == "dinero":
+            n = v * fac if por_fila else v * fac * tasa
+        else:   # conteo
+            if por_fila:   # cantidades de un pedido / reclamo: se dejan como están
+                continue
+            n = (v * tasa).round()
+            n = n.where(~((v > 0) & (n == 0)), 1)   # algo que había no queda en cero (ej.: stock)
+        if t != "conteo":
+            n = n.round(0 if es_int or v.abs().max() > 1000 else 2)
+        d[c] = n.astype("Int64").astype("int64") if (es_int and n.notna().all()) else n
+    return d
+
+
+def es_demo():
+    return str((st.session_state.get("auth") or {}).get("rol", "")).lower() == "demo"
+
+
+def demo_objetivos(o):
+    """Metas escaladas igual que los datos (para que los % de cumplimiento tengan sentido)."""
+    o = json.loads(json.dumps(o or {}))
+    f = lambda m: DEMO_FACTOR.get(m, DEMO_FACTOR_DEF) * DEMO_TASA.get(m, DEMO_TASA_DEF)
+    for c in CANALES:
+        for m, v in (o.get(c) or {}).items():
+            v["facturacion"] = int(v.get("facturacion", 0) * f(m))
+            v["unidades"] = int(v.get("unidades", 0) * DEMO_TASA.get(m, DEMO_TASA_DEF))
+    evs = [o["cyber"]] if isinstance(o.get("cyber"), dict) else []
+    evs += list((o.get("eventos") or {}).values())
+    for ev in evs:
+        det = ev.get("detalle") or {}
+        tot_real = sum(v for c in det for v in (det[c] or {}).values())
+        for c in det:
+            det[c] = {m: int(v * f(m)) for m, v in (det[c] or {}).items()}
+        tot_demo = sum(v for c in det for v in det[c].values())
+        ev["facturacion"] = int(ev.get("facturacion", 0) * (tot_demo / tot_real if tot_real else 0.6))
+    for mes, d_ in (o.get("gads_presupuesto") or {}).items():
+        o["gads_presupuesto"][mes] = {m: int(v * f(m)) for m, v in d_.items()}
+    return o
+
 def norm_medio(v):
     s = str(v).lower()
     if "meli" in s:
@@ -593,6 +723,12 @@ def load_data():
     return df
 
 
+@st.cache_resource(ttl=300, max_entries=1, show_spinner="Cargando datos de prueba…")
+def load_data_demo():
+    """Copia ficticia de la base de ventas (solo se arma si alguien entra con el usuario de prueba)."""
+    return demo_df(load_data(), "ventas")
+
+
 @st.cache_data(ttl=240, max_entries=1, show_spinner=False)
 def estado_robot():
     """Mira la última corrida del robot de ventas. GitHub no garantiza el cron de 5 min (a veces pasa horas
@@ -619,12 +755,21 @@ def estado_robot():
 
 
 @st.cache_data(ttl=600, max_entries=16, show_spinner=False)
-def load_aux(nombre):
+def _load_aux_real(nombre):
     """CSVs secundarios (catálogo, publicaciones, clientes). Si no existen todavía, vuelve vacío."""
     try:
         return leer_csv_repo(nombre)
     except Exception:
         return pd.DataFrame()
+
+
+@st.cache_data(ttl=600, max_entries=8, show_spinner=False)
+def _load_aux_demo(nombre):
+    return demo_df(_load_aux_real(nombre), nombre)
+
+
+def load_aux(nombre):
+    return _load_aux_demo(nombre) if es_demo() else _load_aux_real(nombre)
 
 
 COLS_PED = ["canal", "marca", "id_pedido", "fecha", "dia", "total_pedido", "es_reverso", "unidades", "medio_grupo",
@@ -710,6 +855,9 @@ def load_objetivos():
 
 
 def guardar_objetivos(data):
+    if es_demo():   # modo prueba: no toca el repo, queda solo en esta sesión
+        st.session_state["demo_obj"] = normalizar_obj(data)
+        return True, "Guardado solo en esta sesión de prueba (no se modifica nada real)."
     if not _gh_token():
         return False, "Falta GH_TOKEN en los secrets de Streamlit."
     url = f"https://api.github.com/repos/{REPO_DATOS}/contents/{OBJ_ARCHIVO_REPO}"
@@ -815,7 +963,8 @@ if "auth" not in st.session_state:
     st.stop()
 
 AUTH = st.session_state["auth"]
-ES_ADMIN = AUTH["rol"] == "admin"
+DEMO = es_demo()
+ES_ADMIN = AUTH["rol"] == "admin" or DEMO   # el usuario de prueba ve todo (pero no guarda nada real)
 # Actualización automática cada 5 minutos (nativo de Streamlit, sin componentes externos)
 @st.fragment(run_every=300)
 def _auto_refresh():
@@ -831,7 +980,7 @@ _auto_refresh()
 # 7. APP
 # ==============================================================================
 try:
-    df_raw = load_data()
+    df_raw = load_data_demo() if DEMO else load_data()
 except Exception as e:
     st.error(f"No se pudieron cargar los datos: {e}")
     st.stop()
@@ -870,7 +1019,7 @@ with st.sidebar:
                                          "operaciones...). Full = las despacha MercadoLibre desde su depósito. La Tienda no cambia.") or "Todos"
 
     st.divider()
-    rol_txt = "Super admin" if ES_ADMIN else "Usuario"
+    rol_txt = "Prueba" if DEMO else ("Super admin" if ES_ADMIN else "Usuario")
     html(f"<div class='row' style='margin-bottom:6px'><span>👤 <b style='color:#F8FAFC'>{AUTH['nombre']}</b></span>"
          f"<span class='chip'>{rol_txt}</span></div>")
     if st.button("Cerrar sesión", width="stretch", icon=":material/logout:"):
@@ -890,7 +1039,9 @@ with st.sidebar:
         estado_txt = "<span class='chip' style='color:#FBBF24'>actualizando…</span>" if rb["activo"] else ""
         html(f"<div class='row' style='margin-top:8px'><span>🔄 Datos actualizados {hace}</span>{estado_txt}</div>")
     st.write("")
-    if st.button("Actualizar datos ahora", type="primary", width="stretch", icon=":material/sync:"):
+    if DEMO:
+        html("<div class='row' style='margin-top:4px'><span>🧪 Modo prueba: números ficticios</span></div>")
+    elif st.button("Actualizar datos ahora", type="primary", width="stretch", icon=":material/sync:"):
         tok = _gh_token()
         if not tok:
             st.error("Falta GH_TOKEN en los secrets.")
@@ -939,6 +1090,12 @@ hay_prev = (not P_prev.empty) and p0 >= f_min
 # ---------------- HERO ----------------
 rango_txt = f"{d0:%d/%m}" if d0 == d1 else f"{d0:%d/%m} → {d1:%d/%m/%Y}"
 canales_con_datos = [c for c in CANALES if (df_raw["canal"] == c).any()]
+if DEMO:
+    html("<div style='background:repeating-linear-gradient(135deg,rgba(251,191,36,.16) 0 14px,rgba(251,191,36,.08) 14px 28px);"
+         "border:1px solid rgba(251,191,36,.55);border-radius:14px;padding:10px 16px;margin-bottom:12px;color:#FDE68A;"
+         "font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap'>"
+         "<b style='letter-spacing:2px;color:#FBBF24'>🧪 PRUEBA</b><span>Tablero de demostración: todos los montos, pedidos, "
+         "unidades y metas son <b>ficticios</b>. Los cambios no se guardan.</span></div>")
 html("<div class='hero'><div><div class='hero-eyebrow'>Distrinando · E-commerce</div>"
      "<div class='hero-title'>Centro de datos</div>"
      f"<div class='hero-sub'>Venta neta consolidada · <b>{' + '.join(canales_con_datos)}</b> · <b>{len(marcas_sel)}</b> marcas · <b>{rango_txt}</b>"
@@ -956,11 +1113,11 @@ _tabs = [":material/space_dashboard: Resumen", ":material/flag: Metas & Forecast
 _usr = str(AUTH.get("usuario", "")).lower()
 # Post-venta MeLi (devoluciones, reclamos, cancelaciones) y Cyber Monday: solo estos usuarios
 VER_POSTVENTA = {"afredes", "lruiz", "maguirre"}
-VE_PV = _usr in VER_POSTVENTA
+VE_PV = _usr in VER_POSTVENTA or DEMO
 VE_CYBER = VE_PV
 # Google Ads: solo estos usuarios
 VER_GADS = {"lruiz", "maguirre", "mcaballero"}
-VE_GADS = _usr in VER_GADS
+VE_GADS = _usr in VER_GADS or DEMO
 if VE_CYBER:
     _tabs.insert(0, ":material/local_fire_department: Eventos")
 if VE_GADS:
@@ -970,6 +1127,8 @@ if VE_PV:
 if ES_ADMIN:  # Operaciones (logística) solo para super admins
     _tabs.append(":material/local_shipping: Operaciones")
 objetivos, origen_obj = load_objetivos()
+if DEMO:
+    objetivos = st.session_state.get("demo_obj") or demo_objetivos(objetivos)
 _t = st.tabs(_tabs, key="tab_principal", on_change="rerun")
 
 
@@ -3954,15 +4113,17 @@ EVENTOS = {
 
 
 @st.cache_data(ttl=1800, max_entries=4, show_spinner=False)
-def evento_prev_ref(ini_prev, fin_prev):
+def evento_prev_ref(ini_prev, fin_prev, demo=False):
     """Ventas del mismo evento el año anterior. Usa el backfill de nov-dic 2025 (un registro por pedido);
     si no cubre esas fechas, el archivo del Cyber 2025 (un registro por línea)."""
     for archivo in ["ventas_20251101_20251231.csv", "cyber_2025.csv"]:
         try:
             c = leer_csv_repo(archivo)
+            if demo:
+                c = demo_df(c, archivo)
         except Exception:
             c = pd.DataFrame()
-        if c.empty:
+        if c is None or c.empty:
             continue
         c = c[pd.to_numeric(c["es_reverso"], errors="coerce").fillna(0) == 0].copy()
         c["fecha"] = pd.to_datetime(c["fecha"], errors="coerce", format="mixed", utc=True).dt.tz_convert(ZONA_AR)
@@ -4016,7 +4177,7 @@ if tab_cyber is not None:
         DIAS_REF = max(28 - round(_dias_ev), 1)
         Pref_T = a_pedidos(ref_T)
         Pref_T["canal"] = Pref_T["canal"].astype(str)
-        prev_all = evento_prev_ref(EV["prev_ini"], EV["prev_fin"])
+        prev_all = evento_prev_ref(EV["prev_ini"], EV["prev_fin"], DEMO)
         prev_lbl = EV["prev_lbl"] if len(prev_all) else ""
         if len(prev_all):
             prev_all = prev_all[prev_all["marca"].isin(marcas_sel)]
